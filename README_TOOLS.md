@@ -14,7 +14,7 @@ For how to run the server and wire clients, see **[README_MCP.md](README_MCP.md)
 | [`check_package_release_sync`](#check_package_release_sync) | Compare registry latest vs GitHub release/tag |
 | [`check_snyk_advisor_package`](#check_snyk_advisor_package) | Parse public Snyk package page (health, vuln wording) |
 | [`check_recent_critical_vulnerabilities`](#check_recent_critical_vulnerabilities) | OSV: critical issues in the last 30 days |
-| [`check_openssf_scorecard`](#check_openssf_scorecard) | OpenSSF Scorecard API for a GitHub repo |
+| [`check_openssf_scorecard`](#check_openssf_scorecard) | OpenSSF Scorecard API (GitHub.com or GitLab.com) |
 | [`check_dependency_version_pinning`](#check_dependency_version_pinning) | Scan manifests for loose or missing version pins |
 | [`create_dependency_analysis_summary`](#create_dependency_analysis_summary) | Single call combining sync, Snyk, Scorecard, OSV, OWASP |
 
@@ -34,7 +34,9 @@ Used by several tools. Case-insensitive. Common values:
 
 ### `repository_url`
 
-Must be a **github.com** repository URL (HTTPS or `git@github.com:...`) for tools that call GitHub or the OpenSSF Scorecard API (which is GitHub-oriented).
+- **`find_package_github_repository` / `check_package_release_sync`:** **github.com** only (HTTPS or `git@github.com:…`), because registry metadata resolution and release/tag comparison use the GitHub REST API.
+- **`check_openssf_scorecard`:** **github.com** or **gitlab.com** (HTTPS or `git@host:…`). Nested GitLab namespaces are supported in the URL path (everything before `/-/` in the browser URL).
+- **`create_dependency_analysis_summary`:** **github.com** or **gitlab.com**. Release sync (registry vs Git tags) runs only for **github.com**; for GitLab URLs the summary still includes registry latest, Snyk, Scorecard, OSV, and OWASP.
 
 ### Optional: `GITHUB_TOKEN`
 
@@ -133,20 +135,20 @@ If the server process has `GITHUB_TOKEN` set, GitHub REST calls (e.g. releases/t
 
 ## `check_openssf_scorecard`
 
-**Purpose:** GET published results from the **OpenSSF Scorecard** HTTP API for a GitHub repository.
+**Purpose:** GET published results from the **OpenSSF Scorecard** HTTP API for a **github.com** or **gitlab.com** repository.
 
 **Parameters**
 
 | Name | Type | Description |
 |------|------|-------------|
-| `repository_url` | `str` | `https://github.com/org/repo` (github.com only). |
+| `repository_url` | `str` | e.g. `https://github.com/org/repo` or `https://gitlab.com/group/project` (nested `group/sub/project` paths allowed). |
 
 **Returns (high level)**
 
-- `score`, `date`, `commit`, `checks_sample`, `checks_total`, `scorecard_api_url`  
+- `score`, `date`, `commit`, `checks_sample`, `checks_total`, `scorecard_api_url`, `scorecard_project_path` (e.g. `github.com/org/repo` or `gitlab.com/gitlab-org/gitlab`)  
 - Or `error` (e.g. 404 if no published result)  
 
-**Limits:** Only **github.com** repos supported by the public API path used by the server.
+**Limits:** Host must be **github.com** or **gitlab.com** (after normalizing `www.`). Self-hosted GitLab domains are not accepted by this server build.
 
 ---
 
@@ -182,12 +184,12 @@ If the server process has `GITHUB_TOKEN` set, GitHub REST calls (e.g. releases/t
 |------|------|-------------|
 | `package_name` | `str` | Published package name. |
 | `package_type` | `str` | `npm`, `pypi`, or `nuget`. |
-| `repository_url` | `str` | GitHub URL (used for sync + Scorecard). |
+| `repository_url` | `str` | **github.com** or **gitlab.com** project URL. Release sync uses GitHub only; Scorecard uses either host. |
 
 **Returns (high level)**
 
 - `markdown` — human-readable report sections  
-- `release_sync` — same shape as `check_package_release_sync`  
+- `release_sync` — same shape as `check_package_release_sync` when the URL is **github.com**; for **gitlab.com** URLs, registry latest is still filled but Git comparison fields are null with an explanatory `details.github.note`.  
 - `snyk_advisor` — same shape as `check_snyk_advisor_package`  
 - `openssf_scorecard` — same shape as `check_openssf_scorecard`  
 - `recent_critical_security` — same shape as `check_recent_critical_vulnerabilities`  
