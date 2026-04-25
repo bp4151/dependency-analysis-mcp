@@ -1,1 +1,1 @@
-"""MCP server tools for dependency release sync, Snyk Advisor (public pages), and OpenSSF Scorecard."""
+"""MCP server: registry/GitHub sync, Snyk public pages, OpenSSF Scorecard, OSV, OWASP, pinning scan."""

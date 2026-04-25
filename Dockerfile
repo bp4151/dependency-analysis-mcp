@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # --- build dependencies (has pip, shells) ---
-FROM cgr.dev/chainguard/python:latest-dev AS builder
+# cgr.dev/chainguard/python:latest-dev — index digest (multi-arch), pin with: docker buildx imagetools inspect cgr.dev/chainguard/python:latest-dev --format "{{.Manifest.Digest}}"
+FROM cgr.dev/chainguard/python@sha256:770e5a8712f63e81753ff2e8c0ed0e88e1cf06c103628c7e6b1277375cbb412e AS builder
 
 USER root
 WORKDIR /app
@@ -17,7 +18,8 @@ COPY README.md .
 RUN /app/venv/bin/pip install --no-cache-dir .
 
 # --- minimal runtime (distroless-style, no shell) ---
-FROM cgr.dev/chainguard/python:latest AS runtime
+# cgr.dev/chainguard/python:latest — index digest (multi-arch), pin with: docker buildx imagetools inspect cgr.dev/chainguard/python:latest --format "{{.Manifest.Digest}}"
+FROM cgr.dev/chainguard/python@sha256:b61933c15b9c2e9bc7d7913f7ccf97beb766b0b8b2f51fb08bfeef153f8bdf7e AS runtime
 
 WORKDIR /app
 

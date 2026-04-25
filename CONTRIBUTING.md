@@ -130,7 +130,7 @@ There is no project test suite in the repository yet. If you add automated tests
 
 ### MCP tools and documentation
 
-If you add or change a tool in `server.py` or behavior in `services.py` / `pinning_scan.py`, update **[README_TOOLS.md](README_TOOLS.md)** so parameters, return shapes, and limits stay accurate.
+If you add or change a tool in `server.py` or behavior under `dependency_analysis_mcp/` packages (for example `registries/`, `snyk/`, `pinning/`), update **[README_TOOLS.md](README_TOOLS.md)** so parameters, return shapes, and limits stay accurate.
 
 If you change how users run or configure the server, update the relevant doc (**[README_MCP.md](README_MCP.md)**, **[README_flyio.md](README_flyio.md)**, or **[README_Inspector.md](README_Inspector.md)**).
 

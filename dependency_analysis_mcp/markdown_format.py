@@ -89,6 +89,62 @@ def format_snyk_advisor(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def format_dependency_summary_snyk_recent_versions_lines(data: dict[str, Any]) -> list[str]:
+    """
+    Markdown lines for the **Snyk recent published versions** subsection inside the
+    combined dependency health summary (same payload shape as
+    ``collect_snyk_vulnerabilities_for_recent_versions`` / the MCP tool when ``status`` is ``ok``).
+    """
+    lines: list[str] = [
+        "#### Snyk: direct vulnerabilities on recent published versions",
+        "",
+    ]
+    st = data.get("status")
+    if st == "registry_error":
+        lines.append(f"- **Registry error:** {_esc(data.get('message'))}")
+        return lines
+    if st != "ok":
+        lines.append(f"- **Not included:** `{_esc(st)}`")
+        return lines
+
+    versions = data.get("resolved_versions") or []
+    n_req = data.get("requested_versions")
+    lines.append(
+        f"- **Versions checked** ({_esc(n_req)} newest from the registry): "
+        f"{', '.join(f'`{_esc(v)}`' for v in versions) if versions else '—'}"
+    )
+    lines.append(
+        f"- **Total direct vulnerability rows** (across those versions): "
+        f"**{_esc(data.get('total_vulnerability_rows'))}**"
+    )
+    if data.get("summary_source_note"):
+        lines.append(f"- {_esc(data['summary_source_note'])}")
+    lines.append("")
+
+    max_v_per_ver = 5
+    for block in data.get("per_version") or []:
+        ver = block.get("version")
+        url = block.get("snyk_version_url")
+        vulns = block.get("vulnerabilities") or []
+        cnt = int(block.get("vulnerability_count") or len(vulns))
+        head = f"- **`{_esc(ver)}`** — **{_esc(cnt)}** row(s)"
+        if url:
+            head += f" — [Snyk]({url})"
+        lines.append(head)
+        if block.get("note") and block.get("http_status") != 200:
+            lines.append(f"  - *{_esc(block.get('note'))}*")
+        for v in vulns[:max_v_per_ver]:
+            sev = v.get("severity") or "?"
+            sid = v.get("snyk_id")
+            title = v.get("title")
+            lines.append(f"  - `{_esc(sid)}` ({_esc(sev)}) — {_esc(title)}")
+        if cnt > max_v_per_ver:
+            lines.append(f"  - *…and {_esc(cnt - max_v_per_ver)} more for this version*")
+    if data.get("note"):
+        lines.extend(["", f"*{_esc(data['note'])}*"])
+    return lines
+
+
 def format_osv_recent_critical(data: dict[str, Any]) -> str:
     lines = [
         "## Critical vulnerabilities & activity (OSV)",
@@ -132,15 +188,21 @@ def format_openssf_scorecard(data: dict[str, Any]) -> str:
         "## OpenSSF Scorecard",
         "",
         f"- **Repository:** `{_esc(data.get('repository'))}`",
-        f"- **Aggregate score:** **{_esc(data.get('score'))}**/10",
-        f"- **As of:** `{_esc(data.get('date'))}`",
-        f"- **Commit:** `{_esc(data.get('commit'))}`",
-        f"- **Scorecard version:** `{_esc(data.get('scorecard_version'))}`",
-        f"- **Checks (sample / total):** {_esc(len(data.get('checks_sample') or []))} / {_esc(data.get('checks_total'))}",
-        f"- **API:** `{_esc(data.get('scorecard_api_url'))}`",
     ]
     if data.get("error"):
-        lines.insert(3, f"- **Error:** {data['error']}")
+        lines.append(f"- **Error:** {data['error']}")
+    if data.get("scorecard_project_path"):
+        lines.append(f"- **Project path:** `{_esc(data.get('scorecard_project_path'))}`")
+    lines.extend(
+        [
+            f"- **Aggregate score:** **{_esc(data.get('score'))}**/10",
+            f"- **As of:** `{_esc(data.get('date'))}`",
+            f"- **Commit:** `{_esc(data.get('commit'))}`",
+            f"- **Scorecard version:** `{_esc(data.get('scorecard_version'))}`",
+            f"- **Checks (sample / total):** {_esc(len(data.get('checks_sample') or []))} / {_esc(data.get('checks_total'))}",
+            f"- **API:** `{_esc(data.get('scorecard_api_url'))}`",
+        ]
+    )
 
     checks = data.get("checks_sample") or []
     if checks:

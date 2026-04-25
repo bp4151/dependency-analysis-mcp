@@ -61,7 +61,7 @@ Optional: set **`GITHUB_TOKEN`** in the environment for higher GitHub API rate l
 
 | Path | Role |
 |------|------|
-| `dependency_analysis_mcp/` | Server (`server.py`), services, pinning scanner |
+| `dependency_analysis_mcp/` | Server (`server.py`), domain packages (`github/`, `registries/`, `snyk/`, …), `pinning/` |
 | `Dockerfile`, `fly.toml`, `.dockerignore` | Container and Fly.io deployment |
 | `pyproject.toml` | Package metadata and dependencies |
 

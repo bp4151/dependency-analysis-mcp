@@ -7,28 +7,37 @@ import os
 
 import httpx
 from fastmcp import FastMCP
+from fastmcp.server.context import Context
+from fastmcp.server.elicitation import (
+    AcceptedElicitation,
+    CancelledElicitation,
+    DeclinedElicitation,
+)
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from dependency_analysis_mcp.pinning_scan import scan_dependency_pinning
-from dependency_analysis_mcp.services import (
-    DEFAULT_TIMEOUT,
-    USER_AGENT,
-    check_release_sync,
-    dependency_health_summary,
-    fetch_openssf_scorecard,
-    fetch_snyk_advisor_page,
-    recent_critical_vulnerabilities_and_incidents,
-    resolve_package_github_repository,
+from dependency_analysis_mcp.http_config import DEFAULT_TIMEOUT, USER_AGENT
+from dependency_analysis_mcp.osv import recent_critical_vulnerabilities_and_incidents
+from dependency_analysis_mcp.pinning import scan_dependency_pinning
+from dependency_analysis_mcp.registries import resolve_package_github_repository
+from dependency_analysis_mcp.release_sync import check_release_sync
+from dependency_analysis_mcp.scorecard import fetch_openssf_scorecard
+from dependency_analysis_mcp.snyk import fetch_snyk_advisor_page
+from dependency_analysis_mcp.snyk.version_vulnerabilities import (
+    collect_snyk_vulnerabilities_for_recent_versions,
 )
+from dependency_analysis_mcp.summaries import dependency_health_summary
 
 mcp = FastMCP(
     "Dependency Analysis",
     instructions=(
         "Tools compare package registry versions to GitHub releases, read Snyk Advisor-style "
-        "signals from public security.snyk.io pages, query the OpenSSF Scorecard API, "
+        "signals from public security.snyk.io pages, query the OpenSSF Scorecard API (GitHub.com "
+        "or GitLab.com repositories), "
         "check OSV for critical vulnerabilities and recent advisory activity (30-day window), "
+        "list Snyk direct vulnerabilities for the N latest published versions (N from user elicitation; "
+        "the combined summary embeds the same check with N from DEPENDENCY_SUMMARY_SNYK_RECENT_VERSIONS), "
         "attach OWASP third-party dependency guidance (Vulnerable Dependency Management, NPM Security) "
         "and Top 10 links in the summary, "
         "resolve GitHub URLs from package metadata, scan local manifests for loose/unpinned "
@@ -85,7 +94,7 @@ async def check_package_release_sync(
     Args:
         package_name: Published name (e.g. lodash, requests, Newtonsoft.Json).
         package_type: One of: npm, pypi, nuget (aliases: pip -> pypi).
-        repository_url: Source repository, e.g. https://github.com/owner/repo
+        repository_url: Source repository on **github.com** only, e.g. https://github.com/owner/repo
 
     Returns:
         Structured comparison plus raw registry/GitHub metadata.
@@ -119,6 +128,104 @@ async def check_snyk_advisor_package(
         headers={"User-Agent": USER_AGENT},
     ) as client:
         return await fetch_snyk_advisor_page(client, package_name, package_type)
+
+
+@mcp.tool(annotations=_READ_ONLY_OPEN_WORLD)
+async def check_snyk_vulnerabilities_for_recent_versions(
+    package_name: str,
+    package_type: str,
+    ctx: Context,
+) -> dict:
+    """
+    List **direct** vulnerabilities from Snyk's public per-version pages for the latest
+    **N** published versions (npm, PyPI, or NuGet).
+
+    **N** is not a tool argument: the server asks the connected client for it using MCP
+    **elicitation** (``ctx.elicit``). The client must support elicitation or the call fails.
+
+    Args:
+        package_name: Registry package name (e.g. ``lodash``, ``requests``, ``Newtonsoft.Json``).
+        package_type: ``npm``, ``pypi`` / ``pip``, or ``nuget``.
+        ctx: Injected MCP context (request ``N`` from the user via elicitation).
+
+    Returns:
+        ``versions`` resolved from the registry, per-version ``snyk_version_url`` and
+        ``vulnerabilities`` (Snyk id, title, severity chip, vulnerable version ranges), plus
+        ``elicitation`` status when the user declines or cancels.
+    """
+    elicit = await ctx.elicit(
+        message=(
+            f"How many recent published versions of {package_name!r} ({package_type}) "
+            "should be checked on Snyk? Enter an integer from 1 to 50."
+        ),
+        response_type=int,
+    )
+    if isinstance(elicit, DeclinedElicitation):
+        return {
+            "status": "declined",
+            "package_name": package_name,
+            "package_type": package_type,
+            "message": "User declined to provide the number of versions (N).",
+        }
+    if isinstance(elicit, CancelledElicitation):
+        return {
+            "status": "cancelled",
+            "package_name": package_name,
+            "package_type": package_type,
+            "message": "User cancelled elicitation for N.",
+        }
+    if not isinstance(elicit, AcceptedElicitation):
+        return {
+            "status": "error",
+            "package_name": package_name,
+            "package_type": package_type,
+            "message": "Unexpected elicitation result.",
+        }
+    n_raw = elicit.data
+    if isinstance(n_raw, bool):
+        return {
+            "status": "invalid_input",
+            "package_name": package_name,
+            "package_type": package_type,
+            "message": "N must be an integer between 1 and 50 (boolean is not allowed).",
+            "received": n_raw,
+        }
+    if isinstance(n_raw, float):
+        if not n_raw.is_integer():
+            return {
+                "status": "invalid_input",
+                "package_name": package_name,
+                "package_type": package_type,
+                "message": "N must be a whole number.",
+                "received": n_raw,
+            }
+        n = int(n_raw)
+    elif isinstance(n_raw, int):
+        n = n_raw
+    else:
+        return {
+            "status": "invalid_input",
+            "package_name": package_name,
+            "package_type": package_type,
+            "message": f"N must be an integer; got {type(n_raw).__name__}.",
+            "received": n_raw,
+        }
+    if n < 1 or n > 50:
+        return {
+            "status": "invalid_input",
+            "package_name": package_name,
+            "package_type": package_type,
+            "message": "N must be between 1 and 50 (inclusive).",
+            "received": n,
+        }
+
+    async with httpx.AsyncClient(
+        timeout=DEFAULT_TIMEOUT,
+        headers={"User-Agent": USER_AGENT},
+    ) as client:
+        return await collect_snyk_vulnerabilities_for_recent_versions(
+            client, package_name, package_type, n
+        )
 
 
 @mcp.tool(annotations=_READ_ONLY_OPEN_WORLD)
@@ -156,13 +263,16 @@ async def check_openssf_scorecard(
     repository_url: str,
 ) -> dict:
     """
-    Fetch OpenSSF Scorecard results for a GitHub repository via the public REST API.
+    Fetch OpenSSF Scorecard results for a repository via the public REST API.
 
     Args:
-        repository_url: https://github.com/org/repo (github.com only).
+        repository_url: ``https://github.com/org/repo`` or ``https://gitlab.com/group/project``
+        (``gitlab.com`` URLs may include nested namespaces before the project name). SSH forms
+        such as ``git@github.com:org/repo`` or ``git@gitlab.com:group/project`` are accepted.
 
     Returns:
-        Aggregate score, analysis date, commit, and a sample of check results.
+        Aggregate score, analysis date, commit, a sample of check results, and
+        ``scorecard_project_path`` (e.g. ``github.com/org/repo`` or ``gitlab.com/group/sub/repo``).
     """
     async with httpx.AsyncClient(
         timeout=DEFAULT_TIMEOUT,
@@ -213,10 +323,13 @@ async def create_dependency_analysis_summary(
     Args:
         package_name: Published package name.
         package_type: npm, pypi, or nuget.
-        repository_url: GitHub URL for the project (used for release comparison and Scorecard).
+        repository_url: Project URL on **github.com** or **gitlab.com**. Release comparison uses
+            GitHub only; for GitLab URLs the summary still includes registry latest, Snyk, Scorecard,
+            OSV, and OWASP sections.
 
     Returns:
         ``markdown`` narrative and structured ``release_sync``, ``snyk_advisor``,
+        ``snyk_recent_version_vulnerabilities`` (same shape as ``check_snyk_vulnerabilities_for_recent_versions`` when successful),
         ``openssf_scorecard``, ``recent_critical_security``, and
         ``owasp_dependency_guidance`` (practices, OWASP cheat sheet + NPM Security + Top 10 A06 links, live excerpt when available).
     """
